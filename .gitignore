@@ -1,3 +1,5 @@
+
+
 .venv/
 __pycache__/
 *.py[cod]
@@ -13,6 +15,11 @@ artifacts/*.pt
 artifacts/*.pth
 artifacts/*.joblib
 artifacts/*.pkl
+
+
+# Evaluation intermediates
+artifacts/*.npy
+artifacts/*.npz
 
 # Temporary output
 tmp/
