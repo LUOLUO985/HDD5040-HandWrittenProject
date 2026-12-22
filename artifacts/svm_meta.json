@@ -5,9 +5,10 @@
   "n_fit_samples": 92894,
   "n_support_vectors": 56041,
   "feature_dim": 324,
-  "hog_train_s": 15.6,
-  "hog_val_s": 3.1,
-  "train_time_s": 302.9,
-  "val_acc": 0.865,
-  "val_infer_time_s": 0.0
+  "hog_train_s": 5.032374858856201,
+  "hog_val_s": 1.0560598373413086,
+  "train_time_s": 99.86710286140442,
+  "val_infer_time_s": 126.90929222106934,
+  "val_acc": 0.8601426705515924,
+  "val_macro_f1": 0.8593604675036208
 }
