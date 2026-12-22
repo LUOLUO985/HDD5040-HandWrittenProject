@@ -1,0 +1,13 @@
+{
+  "model": "SVC(kernel=rbf) on HOG-324 + StandardScaler",
+  "C": 10.0,
+  "gamma": "scale",
+  "n_fit_samples": 92894,
+  "n_support_vectors": 56041,
+  "feature_dim": 324,
+  "hog_train_s": 15.6,
+  "hog_val_s": 3.1,
+  "train_time_s": 302.9,
+  "val_acc": 0.865,
+  "val_infer_time_s": 0.0
+}

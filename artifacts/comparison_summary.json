@@ -1,0 +1,36 @@
+{
+  "svm": {
+    "accuracy": 0.8550531914893617,
+    "top3_accuracy": 0.9804255319148936,
+    "top5_accuracy": 0.9895744680851064,
+    "macro_precision": 0.8553005318557049,
+    "macro_recall": 0.8550531914893617,
+    "macro_f1": 0.8545637957058824,
+    "weighted_f1": 0.8545637957058823,
+    "val_accuracy": 0.8604943233196022,
+    "test_infer_time_s": 402.63822650909424,
+    "test_ms_per_image": 21.416926941973095,
+    "n_support_vectors": 56041,
+    "train_time_s": 302.9,
+    "model_file_size_mb": 64.340758,
+    "single_image_latency_ms": 32.9439640045166
+  },
+  "cnn": {
+    "accuracy": 0.8979255319148937,
+    "top3_accuracy": 0.9937234042553191,
+    "top5_accuracy": 0.996968085106383,
+    "macro_precision": 0.8999259077828778,
+    "macro_recall": 0.8979255319148934,
+    "macro_f1": 0.8967774450334886,
+    "weighted_f1": 0.8967774450334888,
+    "val_accuracy": 0.8991761278006631,
+    "test_infer_time_s": 15.121866941452026,
+    "test_ms_per_image": 0.8043546245453206,
+    "single_image_latency_ms": 1.2202262878417969,
+    "params": 395623,
+    "train_time_s": 1978.903614282608,
+    "avg_epoch_time_s": 112.0425243228674,
+    "best_epoch": 16,
+    "model_file_size_mb": 1.600655
+  }
+}

@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# EMNIST data and derived arrays are not stored in Git.
+data/raw/
+data/raw_download/
+data/processed/
+
+# Large model weights should be shared separately until the final submission.
+artifacts/*.pt
+artifacts/*.pth
+artifacts/*.joblib
+artifacts/*.pkl
+
+# Temporary output
+tmp/
