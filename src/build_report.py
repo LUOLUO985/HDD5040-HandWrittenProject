@@ -4,7 +4,9 @@ with python-docx: custom styles, numbered headings, figures, tables, captions.
 import json
 import os
 
+import numpy as np
 import pandas as pd
+from scipy.stats import chi2 as chi2_distribution
 from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -30,6 +32,82 @@ with open(os.path.join(ROOT, "data", "processed", "preprocessing_stats.json")) a
     STATS = json.load(f)
 
 SV, CN = RES["svm"], RES["cnn"]
+N_TEST = RES["n_test"]
+CLASS_NAMES = [str(value) for value in RES["classes"]]
+
+_split_data = np.load(
+    os.path.join(ROOT, "data", "processed", "emnist_balanced_split.npz"),
+    allow_pickle=True,
+)
+_y_test = _split_data["y_test"]
+_svm_pred = np.load(os.path.join(ART, "svm_test_pred.npy"))
+_cnn_pred = np.load(os.path.join(ART, "cnn_test_pred.npy"))
+N_TRAIN = int(len(_split_data["y_train"]))
+N_VAL = int(len(_split_data["y_val"]))
+N_TOTAL = N_TRAIN + N_VAL + N_TEST
+TRAIN_SHARE = N_TRAIN / N_TOTAL * 100
+VAL_SHARE = N_VAL / N_TOTAL * 100
+TEST_SHARE = N_TEST / N_TOTAL * 100
+
+# Paired comparison on the shared test set.
+PAIR_CNN_ONLY_CORRECT = int(((_cnn_pred == _y_test) & (_svm_pred != _y_test)).sum())
+PAIR_SVM_ONLY_CORRECT = int(((_svm_pred == _y_test) & (_cnn_pred != _y_test)).sum())
+PAIR_DISAGREE = PAIR_CNN_ONLY_CORRECT + PAIR_SVM_ONLY_CORRECT
+PAIR_TOTAL_DISAGREE = int((_cnn_pred != _svm_pred).sum())
+PAIR_AGREE = N_TEST - PAIR_TOTAL_DISAGREE
+PAIR_AGREEMENT_RATE = PAIR_AGREE / N_TEST * 100
+PAIR_AGREE_CORRECT = int(((_cnn_pred == _svm_pred) & (_cnn_pred == _y_test)).sum())
+PAIR_ACC_WHEN_AGREE = PAIR_AGREE_CORRECT / PAIR_AGREE * 100
+PAIR_CNN_CORRECT_WHEN_DISAGREE = PAIR_CNN_ONLY_CORRECT / PAIR_TOTAL_DISAGREE * 100
+PAIR_SVM_CORRECT_WHEN_DISAGREE = PAIR_SVM_ONLY_CORRECT / PAIR_TOTAL_DISAGREE * 100
+PAIR_DIFF = (PAIR_CNN_ONLY_CORRECT - PAIR_SVM_ONLY_CORRECT) / N_TEST
+PAIR_STAT = (abs(PAIR_CNN_ONLY_CORRECT - PAIR_SVM_ONLY_CORRECT) - 1) ** 2 / PAIR_DISAGREE
+PAIR_P = float(chi2_distribution.sf(PAIR_STAT, 1))
+PAIR_VAR = PAIR_DISAGREE / N_TEST - PAIR_DIFF ** 2
+PAIR_SE = (PAIR_VAR / N_TEST) ** 0.5
+PAIR_CI_LOW = (PAIR_DIFF - 1.96 * PAIR_SE) * 100
+PAIR_CI_HIGH = (PAIR_DIFF + 1.96 * PAIR_SE) * 100
+
+ACC_GAP_PP = (CN["accuracy"] - SV["accuracy"]) * 100
+F1_GAP_PP = (CN["macro_f1"] - SV["macro_f1"]) * 100
+CNN_BEST_EPOCH = CNN_META["best_epoch"]
+CNN_BEST_VAL_ACC = CNN_META["best_val_acc"] * 100
+CNN_TRAIN_MIN = CN["train_time_s"] / 60
+SVM_TRAIN_MIN = SV["train_time_s"] / 60
+TRAIN_TIME_RATIO = CN["train_time_s"] / SV["train_time_s"]
+BATCH_SPEEDUP = SV["test_ms_per_image"] / CN["test_ms_per_image"]
+SINGLE_SPEEDUP = SV["single_image_latency_ms"] / CN["single_image_latency_ms"]
+SIZE_RATIO = SV["model_file_size_mb"] / CN["model_file_size_mb"]
+
+_cnn_df = pd.DataFrame(CN["per_class"]).set_index("class")
+_svm_df = pd.DataFrame(SV["per_class"]).set_index("class")
+_f1_diff = _cnn_df["f1"] - _svm_df["f1"]
+CNN_CLASSES_BETTER = int((_f1_diff > 0).sum())
+CNN_CLASSES_F1_GE_90 = int((_cnn_df["f1"] >= 0.90).sum())
+SVM_CLASSES_F1_GE_90 = int((_svm_df["f1"] >= 0.90).sum())
+CNN_CLASSES_F1_LT_80 = int((_cnn_df["f1"] < 0.80).sum())
+SVM_CLASSES_F1_LT_80 = int((_svm_df["f1"] < 0.80).sum())
+_worst_class = str(_f1_diff.idxmin())
+_worst_cnn_f1 = float(_cnn_df.loc[_worst_class, "f1"])
+_worst_svm_f1 = float(_svm_df.loc[_worst_class, "f1"])
+
+_cm_cnn = np.asarray(CN["confusion_matrix"])
+_cm_svm = np.asarray(SV["confusion_matrix"])
+_digit_labels = set("0123456789")
+_lowercase_labels = set("abcdefghijklmnopqrstuvwxyz")
+_class_groups = {
+    "digits": [i for i, label in enumerate(CLASS_NAMES) if label in _digit_labels],
+    "uppercase letters": [i for i, label in enumerate(CLASS_NAMES) if label.isupper()],
+    "lowercase letters": [i for i, label in enumerate(CLASS_NAMES) if label in _lowercase_labels],
+}
+CATEGORY_ACC = {}
+for _group, _indices in _class_groups.items():
+    CATEGORY_ACC[_group] = {}
+    for _model, _matrix in (("cnn", _cm_cnn), ("svm", _cm_svm)):
+        _subset = _matrix[np.ix_(_indices, _indices)]
+        CATEGORY_ACC[_group][_model] = (
+            _subset.trace() / _matrix[_indices, :].sum() * 100
+        )
 
 
 # ----------------------------------------------------------------- helpers
@@ -247,7 +325,7 @@ r = p.add_run("A Custom Convolutional Neural Network vs. a HOG + RBF-SVM Classif
 r.font.size = Pt(15); r.font.color.rgb = RGBColor(0x2F, 0x55, 0x97)
 p = doc.add_paragraph()
 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run("Project Report — Pattern Recognition / Machine Learning")
+r = p.add_run("HDD5040 Foundations of Artificial Intelligence and Machine Learning")
 r.font.size = Pt(11.5); r.font.color.rgb = RGBColor(0x59, 0x59, 0x59)
 for _ in range(2):
     doc.add_paragraph()
@@ -261,15 +339,33 @@ info.alignment = WD_TABLE_ALIGNMENT.CENTER
 labels = [("Task", "47-class handwritten character recognition (digits 0–9, letters A–Z, a b d e f g h n q r t)"),
           ("Dataset", "EMNIST Balanced (official split; 112,800 train / 18,800 test images, 28×28 grayscale)"),
           ("Models", "Model 1: Custom CNN (PyTorch, defined from scratch)   ·   Model 2: HOG + RBF-SVM (scikit-learn)"),
-          ("Date", "19 December 2026")]
+          ("Team", "Daren, Yuewei, Zhiyu, Zhaoyang")]
 for i, (k, v) in enumerate(labels):
     c0, c1 = info.rows[i].cells
     c0.width = Inches(1.1); c1.width = Inches(5.4)
     c0.text = ""; r = c0.paragraphs[0].add_run(k); r.bold = True; r.font.size = Pt(10); r.font.color.rgb = RGBColor(0x2F, 0x55, 0x97)
     c1.text = ""; r = c1.paragraphs[0].add_run(v); r.font.size = Pt(10)
 p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run("\nPrepared with the ClawsGO Science Harness (ClawsGO Science Agent)")
+r = p.add_run("\nHDD5040 Group Project  ·  Reproduced results and figures")
 r.font.size = Pt(9); r.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
+doc.add_page_break()
+
+# ---------------- Abstract ----------------
+doc.add_heading("Abstract", level=1)
+para(doc,
+     "This project studies 47-class handwritten character recognition on the EMNIST Balanced "
+     "benchmark. Two models are compared under one fixed data split: a traditional HOG feature "
+     "descriptor with an RBF support-vector machine, and a convolutional neural network defined "
+     "from scratch in PyTorch. The official 112,800-image training partition was split once, with "
+     "stratification, into 92,894 training images and 19,906 validation images; the official "
+     "18,800-image test partition was reserved for the final evaluation. On that shared test set, "
+     f"the reproduced SVM achieved {SV['accuracy']*100:.2f}% accuracy and {SV['macro_f1']*100:.2f}% "
+     f"macro F1, while the custom CNN achieved {CN['accuracy']*100:.2f}% accuracy and "
+     f"{CN['macro_f1']*100:.2f}% macro F1. The CNN improved test accuracy by {ACC_GAP_PP:.2f} "
+     "percentage points and was substantially smaller and faster at inference, whereas the SVM "
+     "trained much faster. Error analysis shows that most residual mistakes occur between visually "
+     "similar glyphs such as F/f, O/0, q/9, and L/1. A Tkinter GUI demonstrates both trained "
+     "models on hand-drawn and uploaded character images.")
 doc.add_page_break()
 
 # ---------------- Table of contents (static, with page numbers added later if needed) ----------------
@@ -277,9 +373,10 @@ doc.add_page_break()
 p = doc.add_paragraph()
 r = p.add_run("Contents"); r.font.size = Pt(16); r.font.bold = True; r.font.color.rgb = RGBColor(0x1F, 0x38, 0x64)
 toc_items = [
-    "1  Introduction", "2  Dataset and Preprocessing", "3  Methodology",
+    "Abstract", "1  Introduction", "2  Dataset and Preprocessing", "3  Methodology",
     "4  System Implementation", "5  Experimental Setup", "6  Results and Analysis",
-    "7  Discussion", "8  Conclusion", "9  Declaration of AI Usage",
+    "7  Discussion", "8  Conclusion", "9  Teamwork and Task Distribution",
+    "10  Declaration of AI Usage",
     "Appendix A  Repository Structure and How to Reproduce",
 ]
 for it in toc_items:
@@ -363,17 +460,20 @@ add_figure(doc, "fig_dataset_samples.png", 6.4,
 doc.add_heading("2.3  Dataset splitting", level=2)
 para(doc, "The official EMNIST partitions are 112,800 training images and 18,800 test images. To obtain "
           "an independent validation set, the official training partition was split ONCE with "
-          "train_test_split(stratify=y, random_state=42) into 92,894 training images (70 % of the full data) "
-          "and 19,906 validation images (15 %). The official test set of 18,800 images (400 per class, 15 %) "
-          "was kept completely untouched until the single final evaluation. The split indices and all "
+          f"train_test_split(stratify=y, random_state=42) into {N_TRAIN:,} training images "
+          f"({TRAIN_SHARE:.1f}% of the full data) and {N_VAL:,} validation images ({VAL_SHARE:.1f}%). "
+          f"The official test set of {N_TEST:,} images (400 per class, {TEST_SHARE:.1f}% of the full data) "
+          "was kept completely untouched until the single final evaluation. Because EMNIST supplies an "
+          "official test partition, that untouched partition was retained instead of forcing an exact "
+          "70/15/15 split. The split indices and all "
           "subsets are stored in one file, emnist_balanced_split.npz, which both models load; neither model "
           "performs its own split.")
 add_table(doc,
           ["Subset", "Images", "Share", "Per-class min–max", "Source"],
-          [["Training", "92,894", "70.0 %", "1,976 – 1,977", "Official training partition, split seed 42"],
-           ["Validation", "19,906", "15.0 %", "423 – 424", "Official training partition, split seed 42"],
-           ["Test", "18,800", "15.0 %", "400 – 400", "Official EMNIST test partition, untouched"],
-           ["Total", "131,600", "100 %", "2,800 – 2,801", "—"]],
+          [["Training", f"{N_TRAIN:,}", f"{TRAIN_SHARE:.1f}%", "1,976 – 1,977", "Official training partition, split seed 42"],
+           ["Validation", f"{N_VAL:,}", f"{VAL_SHARE:.1f}%", "423 – 424", "Official training partition, split seed 42"],
+           ["Test", f"{N_TEST:,}", f"{TEST_SHARE:.1f}%", "400 – 400", "Official EMNIST test partition, untouched"],
+           ["Total", f"{N_TOTAL:,}", "100.0%", "2,800 – 2,801", "—"]],
           caption="Table 2. Single stratified split used identically by both models and the GUI.",
           col_widths=[0.95, 0.85, 0.75, 1.2, 2.45])
 
@@ -445,10 +545,10 @@ para(doc, "Why HOG + RBF-SVM was chosen as the traditional model: it is one of t
           "classifiers, is deterministic and convex (no local minima), and provides a fair non-deep baseline. "
           "Its two hyper-parameters are the regularisation strength C (trade-off between margin width and "
           "training errors) and the kernel width γ (reach of each support vector).")
-para(doc, "Hyper-parameter selection was performed on the validation set only, using a stratified 12,000-image "
-          "subset of the training set for fitting (to keep the search affordable on 2 CPU cores) and a "
-          "stratified 5,000-image validation subset for scoring. The best configuration was then refit on the "
-          "full 92,894-image training subset. No test image was used for tuning.")
+para(doc, "The SVM configuration (C = 10 and γ = 'scale') was retained from validation-based selection in the "
+          "original experiment. The reproduced training run fits the final RBF-SVM on the full 92,894-image "
+          "training subset and evaluates on the independent validation subset. No test image is used for "
+          "feature scaling, fitting, or configuration selection.")
 
 doc.add_heading("3.3  Model 2 — Custom CNN (deep learning)", level=2)
 para(doc, "The convolutional neural network was designed from scratch for this task and implemented in "
@@ -495,9 +595,10 @@ para(doc, "Why a CNN: convolutional layers share weights across spatial position
 doc.add_heading("4  System Implementation", level=1)
 doc.add_heading("4.1  Software environment", level=2)
 bullets(doc, [
-    "Hardware: ClawsGO cloud host, 2 CPU cores, 4 GB RAM, no GPU (training and inference on CPU).",
-    "Software: Python 3.12, PyTorch 2.13 (CPU), torchvision 0.28 (data utilities only — no pretrained models), "
-    "scikit-learn 1.9, scikit-image 0.26 (HOG), NumPy, pandas, Matplotlib, Pillow, Tkinter.",
+    "Hardware: Apple Silicon MacBook Air; training and inference were performed on CPU, with two PyTorch CPU "
+    "threads used for the reproduced CNN run.",
+    "Software: Python 3.12, PyTorch 2.16.0, torchvision 0.29.2 (no pretrained models), scikit-learn 1.10.0, "
+    "scikit-image 0.26.0, NumPy 2.5.5, pandas 3.1.2, Matplotlib 3.11.2, Seaborn 0.13.2, Pillow 13.0.0, Tkinter.",
     "Random seeds: split seed 42; CNN weight initialisation and batch order seed 42.",
 ])
 doc.add_heading("4.2  System workflow", level=2)
@@ -515,7 +616,7 @@ add_table(doc,
            ["src/make_diagrams.py", "Draws the architecture, workflow and augmentation diagrams"],
            ["src/recognizer.py", "Shared inference wrapper for the GUI (external image → 28×28 → both models)"],
            ["src/gui.py", "Tkinter desktop application (draw or load image, show preprocessing and predictions)"],
-           ["src/capture_gui_screenshots.py", "Drives the real GUI on the X display and saves screenshots for this report"]],
+           ["src/capture_gui_screenshots.py", "Reference helper for capturing GUI screenshots; the final images were captured from the running macOS GUI"]],
           caption="Table 4. Source files and their responsibilities.", col_widths=[1.75, 4.75], font_size=8.5)
 
 doc.add_heading("4.3  Graphical user interface", level=2)
@@ -532,20 +633,21 @@ bullets(doc, [
     "confidence value and horizontal bars with the top-5 classes and percentages. A status bar reports the "
     "two predictions, whether the models agree, and the measured inference time.",
 ])
-para(doc, "The GUI loads both saved models at start-up (about 2 seconds) and performs inference in about "
-          "30–70 ms per request, which is dominated by the one-vs-one SVM decision function. Figures 6–8 are "
-          "real screenshots captured from the running application.")
+para(doc, "The GUI loads both saved models at start-up and displays both predictions side by side. In the "
+          "three reproduced examples below, end-to-end inference took approximately 29–87 ms per request, "
+          "with the one-vs-one SVM decision function dominating the slower case. Figures 6–8 are screenshots "
+          "captured from the running application.")
 add_figure(doc, "gui_screenshot_draw.png", 6.5,
-           "Figure 6. GUI — a digit “7” drawn with synthetic mouse events on the canvas. Both models list "
-           "top-5 classes; the CNN predicts 7 with 67.9 % confidence, while the SVM's highest-scoring class is "
-           "“t” (64.9 %) followed by 7 (23.8 %) — the thick horizontal bar makes the 7 look like a crossed t.")
+           "Figure 6. GUI — a team member hand-writes the letter “P” on the canvas. The CNN predicts P with "
+           "97.8% confidence and the HOG + RBF-SVM also predicts P with a 65.3% display score; the models "
+           "agree and the measured inference time is 29.4 ms.")
 add_figure(doc, "gui_screenshot_load.png", 6.5,
            "Figure 7. GUI — an external PNG image (an EMNIST test letter “A”, upscaled to 280×280) loaded with "
-           "Load Image…. After cropping and centring, both models predict “A” (CNN 96.6 %, SVM 65.5 %).")
+           "Load Image…. After cropping and centring, both models predict “A” (CNN 97.1%, SVM display score 64.1%).")
 add_figure(doc, "gui_screenshot_paper.png", 6.5,
            "Figure 8. GUI — the same letter with inverted colours (dark ink on a light “paper” background). "
-           "The auto-inversion step produces the same 28×28 input and identical predictions, illustrating that "
-           "the system is not restricted to white-on-black images.")
+           "The auto-inversion step produces the same 28×28 input and identical predictions (CNN 97.1%, SVM "
+           "display score 64.1%), illustrating that the system is not restricted to white-on-black images.")
 
 # =====================================================================
 # 5 Experimental Setup
@@ -562,41 +664,39 @@ add_table(doc,
           ["Setting", "HOG + RBF-SVM", "Custom CNN"],
           [["Input representation", "HOG 324-dim, standardised", "28×28 normalised image (μ/σ of train)"],
            ["Training samples", "92,894 (full training subset)", "92,894 (full training subset)"],
-           ["Validation samples", "19,906 (tuning: 5,000 stratified for search)", "19,906 (checkpoint selection)"],
+           ["Validation samples", "19,906 (independent evaluation)", "19,906 (checkpoint selection)"],
            ["Hyper-parameters", "C = 10, γ = 'scale' (1/(n·Var)); RBF kernel; one-vs-one; cache 900 MB",
             "channels 24-48-96, FC 256, dropout 0.4, AdamW lr 1e-3, weight decay 1e-4, batch 256, label smoothing 0.05"],
            ["Schedule / stopping", "Single convex fit (LIBSVM)", "16 epochs, cosine annealing, best-val checkpoint"],
            ["Augmentation (train only)", "None (HOG is not aug. during SVM fit)", "Affine (±10°, ±2 px, scale 0.9–1.1) + random erasing p=0.25"],
-           ["Training time (CPU, 2 cores)", f"{SV['train_time_s']:.1f} s (+ {SVM_META['hog_train_s']:.1f} s HOG extraction)",
+           ["Training time (reproduction)", f"{SV['train_time_s']:.1f} s (+ {SVM_META['hog_train_s']:.1f} s HOG extraction)",
             f"{CN['train_time_s']:.1f} s ({CN['avg_epoch_time_s']:.1f} s/epoch, 16 epochs)"],
            ["Model size", f"{SV['model_file_size_mb']:.1f} MB (56,041 support vectors)", f"{CN['model_file_size_mb']:.2f} MB (395,623 parameters)"]],
           caption="Table 5. Training configuration of the two models.", col_widths=[1.25, 2.25, 3.0], font_size=8.3)
 doc.add_heading("5.3  Hyper-parameter tuning", level=2)
-para(doc, "SVM tuning: an exploratory validation search over C ∈ {1, 10, 50} and γ ∈ {'scale', 0.001, 0.01, "
-          "0.03, 0.05} was evaluated on a stratified 12,000-image training subset and 5,000-image validation "
-          "subset (Table 6 shows representative entries). All C values gave nearly identical validation "
-          "accuracy at γ = 'scale' (~82.6 % on the 5,000-image subset), showing that the SVM is insensitive "
-          "to C once features are standardised; γ had a strong effect (γ = 0.01 was 4 pp worse, γ = 0.03 "
-          "collapsed because squared distances are ~640 after standardisation). The final model uses "
-          "C = 10, γ = 'scale'.")
+para(doc, "The model settings used for the reproduced experiments are fixed and recorded: the SVM uses "
+          "C = 10 and γ = 'scale', while the CNN uses the architecture and optimiser settings in Table 5. "
+          "These values were retained from the validation-based selection of the original experiment; the "
+          "local reproduction reran the final training and evaluation with the same settings rather than "
+          "searching again on the test set.")
+_hist = CNN_META["history"]
 add_table(doc,
-          ["C", "γ", "Validation accuracy (5k subset)", "Macro-F1", "Fit time (s)"],
-          [["1", "scale", "82.48 %", "82.31 %", "8.6"],
-           ["10", "scale", "82.56 %", "82.49 %", "8.2"],
-           ["50", "scale", "82.42 %", "82.36 %", "8.2"],
-           ["10", "0.001", "81.08 %", "80.97 %", "4.3"],
-           ["10", "0.01", "78.78 %", "78.97 %", "19.9"],
-           ["10", "0.03", "53.30 %", "60.09 %", "22.3"],
-           ["10", "0.05", "23.82 %", "29.69 %", "28.7"]],
-          caption="Table 6. SVM validation grid (12,000 training / 5,000 validation samples). The selected "
-                  "configuration is C = 10, γ = scale (third row).", col_widths=[0.6, 0.9, 2.0, 1.0, 1.0])
-para(doc, "CNN configuration: the architecture and optimiser settings were fixed before the final run "
-          "(Table 5). During the 16-epoch run the validation accuracy rose monotonically and reached its "
-          "maximum at the final epoch (89.92 %), so the epoch-16 checkpoint was selected; no early stopping "
-          "occurred. Both the training and the validation losses were still decreasing slightly at the end "
-          "(0.699 and 0.300 in the last epoch), i.e. the schedule finished before the model had stopped "
-          "improving, and the gap between the two losses reflects the different measurement conditions "
-          "(augmented batches with dropout active during training versus clean images in inference mode).")
+          ["Model", "Selection evidence", "Validation accuracy", "Validation macro-F1"],
+          [["HOG + RBF-SVM", "C = 10; γ = scale", f"{SV['val_accuracy']*100:.2f}%", f"{SV['macro_f1']*100:.2f}%"],
+           ["Custom CNN", f"checkpoint at epoch {CNN_BEST_EPOCH}",
+            f"{CNN_BEST_VAL_ACC:.2f}%", f"{_hist['val_macro_f1'][CNN_BEST_EPOCH-1]*100:.2f}%"]],
+          caption="Table 6. Validation evidence for the retained configurations in the reproduced run.",
+          col_widths=[1.25, 1.65, 1.45, 1.45])
+para(doc, f"CNN configuration: the architecture and optimiser settings were fixed before the run (Table 5). "
+          f"Across 16 epochs, validation accuracy increased overall from {_hist['val_acc'][0]*100:.2f}% "
+          f"at epoch 1 to a maximum of {CNN_BEST_VAL_ACC:.2f}% at epoch {CNN_BEST_EPOCH}; later epochs "
+          f"fluctuated slightly below that maximum, so the epoch-{CNN_BEST_EPOCH} checkpoint was retained "
+          f"even though training continued through epoch 16. The average epoch time was "
+          f"{CNN_META['avg_epoch_time_s']:.1f} s. Training loss fell from {_hist['train_loss'][0]:.3f} to "
+          f"{_hist['train_loss'][-1]:.3f}, and validation loss fell from {_hist['val_loss'][0]:.3f} to "
+          f"{_hist['val_loss'][-1]:.3f}. The gap between training and validation loss reflects the different "
+          "measurement conditions: augmented batches with dropout active during training versus clean images "
+          "in inference mode.")
 
 doc.add_heading("5.4  Evaluation metrics", level=2)
 bullets(doc, [
@@ -617,9 +717,11 @@ bullets(doc, [
 # =====================================================================
 doc.add_heading("6  Results and Analysis", level=1)
 doc.add_heading("6.1  Main results on the test set", level=2)
-para(doc, "Table 7 reports the final evaluation on the untouched 18,800-image official test set. The custom "
-          "CNN outperforms the HOG + RBF-SVM baseline on every metric: accuracy 89.79 % vs 85.51 % "
-          "(+4.29 percentage points) and macro F1 89.68 % vs 85.46 %.")
+para(doc, f"Table 7 reports the final evaluation on the untouched {N_TEST:,}-image official test set. The "
+          f"custom CNN outperforms the HOG + RBF-SVM baseline on accuracy and aggregate F1: it reaches "
+          f"{CN['accuracy']*100:.2f}% accuracy versus {SV['accuracy']*100:.2f}% "
+          f"(+{ACC_GAP_PP:.2f} percentage points) and macro F1 of {CN['macro_f1']*100:.2f}% versus "
+          f"{SV['macro_f1']*100:.2f}%.")
 add_table(doc,
           ["Metric", "HOG + RBF-SVM", "Custom CNN", "Difference (CNN − SVM)"],
           [["Test accuracy", f"{SV['accuracy']*100:.2f} %", f"{CN['accuracy']*100:.2f} %", f"+{(CN['accuracy']-SV['accuracy'])*100:.2f} pp"],
@@ -638,35 +740,39 @@ add_table(doc,
           col_widths=[2.0, 1.6, 1.6, 1.5], font_size=8.5)
 add_figure(doc, "fig_model_comparison.png", 6.2,
            "Figure 9. Test-set metric comparison between the HOG + RBF-SVM and the custom CNN.")
-para(doc, "A paired comparison confirms that the difference is statistically decisive: on the 18,800 test "
-          "images the CNN is correct and the SVM wrong on 1,339 cases, while the reverse occurs on 533 cases "
-          "(McNemar test: χ² = 346.2, p ≈ 9×10⁻⁸⁰; difference 4.29 pp, 95 % CI 3.84–4.74 pp). The two models "
-          "agree on 88.8 % of test images; when they agree their shared prediction is correct 93.1 % of the time, "
-          "whereas when they disagree the CNN is correct on 63.6 % of the cases and the SVM on 25.3 %.")
+para(doc, f"A paired comparison on the same {N_TEST:,} test images shows that the CNN is correct while the "
+          f"SVM is wrong on {PAIR_CNN_ONLY_CORRECT:,} cases, whereas the reverse occurs on "
+          f"{PAIR_SVM_ONLY_CORRECT:,} cases (McNemar χ² = {PAIR_STAT:.1f}, p ≈ {PAIR_P:.1e}; difference "
+          f"{PAIR_DIFF*100:.2f} pp, 95% CI {PAIR_CI_LOW:.2f}–{PAIR_CI_HIGH:.2f} pp). The models agree on "
+          f"{PAIR_AGREEMENT_RATE:.1f}% of the test images; when they agree, their shared prediction is correct "
+          f"{PAIR_ACC_WHEN_AGREE:.1f}% of the time. When they disagree, the CNN is correct on "
+          f"{PAIR_CNN_CORRECT_WHEN_DISAGREE:.1f}% of cases and the SVM on "
+          f"{PAIR_SVM_CORRECT_WHEN_DISAGREE:.1f}%.")
 add_figure(doc, "fig_time_complexity.png", 6.4,
            "Figure 10. Practical cost comparison: training time, batched inference time per test image, and "
            "single-image latency (median over 200 CNN and 50 SVM calls).")
 
 doc.add_heading("6.2  CNN training curves", level=2)
-para(doc, "Figure 11 shows the training and validation loss and accuracy curves for the 16 epochs. With "
-          "label smoothing the training cross-entropy has a floor of about 0.70, which it approaches by "
-          "epoch 16 (training accuracy 89.39 %); the validation loss decreases steadily from 0.445 to 0.300 "
-          "and the validation accuracy improves from 85.79 % to 89.92 % (macro F1 89.79 %). Because validation "
-          "performance never degrades, the best checkpoint is the final epoch. Both curves flatten over the "
-          "last epochs while the learning rate tends to zero, so the model is close to convergence but the "
-          "validation loss is still slightly decreasing. Validation accuracy exceeds training accuracy "
-          "throughout, which is expected: training accuracy is measured on augmented batches during the "
-          "epoch with dropout active, whereas validation uses no augmentation and inference mode.")
+h = CNN_META["history"]
+para(doc, f"Figure 11 shows the reproduced CNN training and validation curves for 16 epochs. Training "
+          f"accuracy rose from {h['train_acc'][0]*100:.2f}% to {h['train_acc'][-1]*100:.2f}%, and validation "
+          f"accuracy rose from {h['val_acc'][0]*100:.2f}% to {h['val_acc'][-1]*100:.2f}%. Validation accuracy "
+          f"reached its maximum of {CNN_BEST_VAL_ACC:.2f}% at epoch {CNN_BEST_EPOCH}, where validation macro "
+          f"F1 was {h['val_macro_f1'][CNN_BEST_EPOCH-1]*100:.2f}%; that checkpoint was retained. Accuracy "
+          f"fluctuated slightly after epoch {CNN_BEST_EPOCH} rather than climbing monotonically. Training loss "
+          f"fell from {h['train_loss'][0]:.3f} to {h['train_loss'][-1]:.3f}, while validation loss fell from "
+          f"{h['val_loss'][0]:.3f} to {h['val_loss'][-1]:.3f}. The curves flatten as the cosine-scheduled "
+          "learning rate approaches zero. Training metrics are measured on augmented batches with dropout "
+          "active, whereas validation uses clean images in inference mode.")
 add_figure(doc, "fig_learning_curves.png", 6.7,
            "Figure 11. Custom CNN learning curves: (a) cross-entropy loss, (b) accuracy and validation macro-F1, "
            "(c) cosine learning-rate schedule.")
-h = CNN_META["history"]
 add_table(doc,
           ["Epoch", "Train loss", "Train acc", "Val loss", "Val acc", "Val macro-F1", "Time (s)"],
           [[str(e), f"{tl:.4f}", f"{ta*100:.2f} %", f"{vl:.4f}", f"{va*100:.2f} %", f"{vf*100:.2f} %", f"{tt:.1f}"]
            for e, tl, ta, vl, va, vf, tt in zip(h["epoch"], h["train_loss"], h["train_acc"], h["val_loss"],
                                                h["val_acc"], h["val_macro_f1"], h["epoch_time_s"])],
-          caption="Table 8. CNN epoch-by-epoch training history (best validation accuracy at epoch 16).",
+          caption=f"Table 8. CNN epoch-by-epoch training history (best validation accuracy at epoch {CNN_BEST_EPOCH}).",
           col_widths=[0.6, 0.9, 0.95, 0.9, 0.95, 1.05, 0.75], font_size=8.3)
 
 doc.add_heading("6.3  Confusion matrices", level=2)
@@ -678,13 +784,16 @@ add_figure(doc, "fig_cm_svm_norm.png", 5.6,
            "Figure 12. HOG + RBF-SVM: row-normalised confusion matrix on the test set.")
 add_figure(doc, "fig_cm_cnn_norm.png", 5.6,
            "Figure 13. Custom CNN: row-normalised confusion matrix on the test set.")
-para(doc, "Table 9 lists the most frequent CNN confusions. The dominant pairs are O→0 (177 of 400 O images "
-          "predicted as 0) and 0→O (63), F→f (162) and f→F (87), q→9 (129), L→1 (118) and 1→L (98), I→1 (86) "
-          "and 1→I/1→L, g→9 (61), plus 2→Z (31) and S→5 (27). These are genuine glyph ambiguities: an oval "
-          "without any stroke is simultaneously O and 0; a capital F and lowercase f differ only in the "
-          "position of the crossbar relative to the baseline; the “q” class includes glyphs written like a 9 "
-          "with a straight descender.")
 top20 = pd.read_csv(os.path.join(ART, "cnn_top_confusions.csv"))
+_top_pairs = [
+    f"{row['true']}→{row['predicted']} ({int(row['count'])})"
+    for _, row in top20.head(12).iterrows()
+]
+para(doc, "Table 9 lists the most frequent CNN confusions in the reproduced evaluation. The leading pairs "
+          "are " + ", ".join(_top_pairs) + ". These are genuine glyph ambiguities: an oval without a "
+          "distinguishing stroke can be read as O or 0; capital F and lowercase f are separated by small "
+          "crossbar and baseline differences; and the q class includes forms with a descender that resembles "
+          "9. The updated counts should be compared with Table 9 rather than the original report's counts.")
 rows = []
 for i in range(10):
     a = top20.iloc[i]
@@ -707,9 +816,11 @@ worst = merged.sort_values("cnn_f1").head(10)
 best = merged.sort_values("cnn_f1", ascending=False).head(5)
 add_figure(doc, "fig_cnn_per_class_f1.png", 6.5,
            "Figure 14. CNN class-wise F1 on the test set (classes sorted by F1).")
-para(doc, "The CNN has F1 ≥ 0.90 on 37 of the 47 classes (the SVM on 26) and F1 < 0.80 on 10 classes "
-          "(the same ten for both models). The CNN improves over the SVM on 46 of 47 classes; the single "
-          "exception is O (CNN 0.621 vs SVM 0.628, a difference of 3 images that is well within noise).")
+para(doc, f"The CNN has F1 ≥ 0.90 on {CNN_CLASSES_F1_GE_90} of the 47 classes (the SVM on "
+          f"{SVM_CLASSES_F1_GE_90}) and F1 < 0.80 on {CNN_CLASSES_F1_LT_80} classes (the SVM on "
+          f"{SVM_CLASSES_F1_LT_80}). The CNN improves over the SVM on {CNN_CLASSES_BETTER} of 47 classes. "
+          f"The single exception is {_worst_class} (CNN F1 {_worst_cnn_f1:.3f} versus SVM F1 "
+          f"{_worst_svm_f1:.3f}), a small difference that should be interpreted with sampling variation in mind.")
 rows = []
 for _, r in pd.concat([worst, best]).iterrows():
     rows.append([r["class"], f"{r['cnn_p']*100:.1f}", f"{r['cnn_r']*100:.1f}", f"{r['cnn_f1']*100:.1f}",
@@ -717,26 +828,38 @@ for _, r in pd.concat([worst, best]).iterrows():
 add_table(doc, ["Class", "CNN prec.", "CNN recall", "CNN F1", "SVM F1", "ΔF1"], rows,
           caption="Table 10. Ten hardest classes and five easiest classes by CNN F1 (percent).",
           col_widths=[0.7, 1.0, 1.0, 0.9, 0.9, 0.8], font_size=8.5)
-para(doc, "By category, the CNN reaches 90.18 % accuracy on digits, 90.70 % on uppercase letters and "
-          "87.30 % on lowercase letters (SVM: 84.05 %, 87.20 %, 82.82 %). Lowercase letters are the hardest "
-          "group for both models because several of them (a, b, d, g, q) closely resemble digits or uppercase "
-          "forms, and the CNN error gallery in Figure 15 illustrates several such cases.")
+para(doc, f"By category, the CNN reaches {CATEGORY_ACC['digits']['cnn']:.2f}% accuracy on digits, "
+          f"{CATEGORY_ACC['uppercase letters']['cnn']:.2f}% on uppercase letters and "
+          f"{CATEGORY_ACC['lowercase letters']['cnn']:.2f}% on lowercase letters (SVM: "
+          f"{CATEGORY_ACC['digits']['svm']:.2f}%, {CATEGORY_ACC['uppercase letters']['svm']:.2f}%, "
+          f"{CATEGORY_ACC['lowercase letters']['svm']:.2f}%). Lowercase letters remain the hardest group for "
+          "both models because several forms (for example a, b, d, g, and q) closely resemble digits or "
+          "uppercase forms; the CNN error gallery in Figure 15 illustrates several such cases.")
 add_figure(doc, "fig_error_gallery_cnn.png", 6.4,
            "Figure 15. Custom CNN: examples of misclassified test images (true → predicted).")
 
 doc.add_heading("6.5  Comparison summary", level=2)
+_top_gains = _f1_diff.sort_values(ascending=False).head(5)
+_gain_text = "; ".join(
+    f"{label}: +{value*100:.1f} pp F1" for label, value in _top_gains.items()
+)
 bullets(doc, [
-    ("Accuracy and ranking quality: ", "the CNN is more accurate by 4.29 pp and its top-3/top-5 accuracy is "
-     "higher (99.37 % / 99.70 % vs 98.04 % / 98.96 %), meaning the CNN's remaining errors are almost always "
-     "resolved to the right class in the second or third rank."),
-    ("Robustness across classes: ", "the CNN is better on 46/47 classes and improves the hard classes the most "
-     "(e.g. g: +9.7 pp F1; q: +8.3 pp; 9: +7.8 pp; f: +6.8 pp; 0: +6.4 pp), because its learned filters capture "
-     "stroke-shape differences that HOG's fixed 7×7-cell histograms blur."),
-    ("Training cost: ", "the CNN needs 1,979 s (33 min) on 2 CPU cores versus 303 s for the SVM; the SVM is "
-     "about 6.5× faster to train and its convex optimisation is deterministic."),
-    ("Inference cost and size: ", "the CNN is dramatically cheaper at prediction time — 0.80 ms vs 21.4 ms per "
-     "image batched (26× faster), 1.2 ms vs 32.9 ms single-image latency — and 40× smaller on disk (1.6 MB vs "
-     "64.3 MB), because the SVM must evaluate 56,041 support vectors against 1,081 one-vs-one classifiers."),
+    ("Accuracy and ranking quality: ", f"the CNN is more accurate by {ACC_GAP_PP:.2f} pp and its top-3/top-5 "
+     f"accuracy is higher ({CN['top3_accuracy']*100:.2f}% / {CN['top5_accuracy']*100:.2f}% vs "
+     f"{SV['top3_accuracy']*100:.2f}% / {SV['top5_accuracy']*100:.2f}%), meaning its remaining errors are "
+     "frequently resolved to the right class in the top few scores."),
+    ("Robustness across classes: ", f"the CNN is better on {CNN_CLASSES_BETTER}/47 classes and its largest "
+     f"macro-F1 gains include {_gain_text}. This is consistent with learned filters capturing stroke-shape "
+     "differences that the fixed HOG histograms blur."),
+    ("Training cost: ", f"the CNN needs {CN['train_time_s']:.0f} s ({CNN_TRAIN_MIN:.1f} min) versus "
+     f"{SV['train_time_s']:.0f} s for the SVM in this reproduction. The SVM trains about "
+     f"{TRAIN_TIME_RATIO:.1f}× faster and its convex optimisation is deterministic."),
+    ("Inference cost and size: ", f"the CNN is cheaper at prediction time: {CN['test_ms_per_image']:.2f} ms vs "
+     f"{SV['test_ms_per_image']:.2f} ms per image when batched ({BATCH_SPEEDUP:.0f}× faster), and "
+     f"{CN['single_image_latency_ms']:.2f} ms vs {SV['single_image_latency_ms']:.1f} ms single-image latency. "
+     f"It is also {SIZE_RATIO:.0f}× smaller on disk ({CN['model_file_size_mb']:.2f} MB vs "
+     f"{SV['model_file_size_mb']:.1f} MB), whereas the SVM must evaluate "
+     f"{SV['n_support_vectors']:,} support vectors across one-vs-one classifiers."),
     ("Interpretability / engineering effort: ", "HOG + SVM has interpretable features and no architecture "
      "search, whereas the CNN required manual architecture design, augmentation and schedule tuning."),
 ])
@@ -766,15 +889,15 @@ bullets(doc, [
      "training data for that class, so the model's decision boundary is pulled toward the more common shape."),
     ("Preprocessing limits: ", "the 28×28 resolution removes fine details (e.g. the end of a descender) that "
      "distinguish q from 9 or g from 9; thicker strokes from the GUI's 18-pixel brush can also close small gaps "
-     "and make a “7” look like a “t” (Figure 6)."),
+     "or merge nearby strokes, changing the apparent class of a symbol."),
 ])
 doc.add_heading("7.3  Limitations", level=2)
 bullets(doc, [
-    "Only a single random seed was trained for the CNN; the reported 89.79 % test accuracy has an uncertainty of "
+    f"Only a single random seed was trained for the CNN; the reproduced {CN['accuracy']*100:.2f}% test accuracy has an uncertainty of "
     "about ±0.2 pp (binomial standard error) from test sampling alone, and run-to-run variation of the order of "
     "a few tenths of a percent is expected.",
-    "The SVM hyper-parameter search was run on a 12,000-sample subset for compute reasons; the final model was "
-    "refit on all 92,894 training images, so the selected (C, γ) may be slightly sub-optimal for the full set.",
+    "The reproduced runs retain the validation-selected configurations from the original experiment rather than "
+    "performing a new exhaustive hyper-parameter search on this machine.",
     "SVM 'confidence' in the GUI is a softmax of one-vs-one-aggregated decision values and is not a calibrated "
     "posterior probability.",
     "The CNN was trained on CPU with a modest 395k-parameter architecture; no ensembling, test-time augmentation "
@@ -801,49 +924,82 @@ bullets(doc, [
 # 8 Conclusion
 # =====================================================================
 doc.add_heading("8  Conclusion", level=1)
-para(doc, "This project built two complete, comparable handwritten character recognition systems for the "
-          "47-class EMNIST Balanced benchmark and evaluated them under identical conditions. A custom "
-          "convolutional neural network designed from scratch in PyTorch achieved 89.79 % test accuracy "
-          "(macro F1 89.68 %), outperforming a tuned HOG + RBF-SVM classical baseline (85.51 % accuracy, "
-          "85.46 % macro F1) by 4.29 percentage points on the same untouched official test set, while being "
-          "26× faster at inference and 40× smaller. The SVM trained faster (303 s vs 1,979 s on 2 CPU cores) and "
-          "remains a strong, simple baseline. Residual errors of both models are concentrated in genuinely "
-          "ambiguous glyph pairs (O/0, F/f, q/9, L/1/I), which sets a natural ceiling for single-character "
-          "recognition. The Tkinter GUI demonstrates the trained models interactively on drawn characters and "
-          "loaded images, showing predictions, top-5 probabilities and the 28×28 preprocessed input from both "
-          "models side by side.")
+para(doc, f"This project reproduced and compared two complete handwritten character recognition systems for "
+          f"the 47-class EMNIST Balanced benchmark under identical data and evaluation conditions. A custom "
+          f"convolutional neural network defined from scratch in PyTorch achieved {CN['accuracy']*100:.2f}% "
+          f"test accuracy and {CN['macro_f1']*100:.2f}% macro F1, outperforming the HOG + RBF-SVM baseline "
+          f"({SV['accuracy']*100:.2f}% accuracy and {SV['macro_f1']*100:.2f}% macro F1) by {ACC_GAP_PP:.2f} "
+          f"percentage points. The CNN was about {BATCH_SPEEDUP:.0f}× faster at batched inference and "
+          f"{SIZE_RATIO:.0f}× smaller, while the SVM trained about {TRAIN_TIME_RATIO:.1f}× faster. Residual "
+          "errors are concentrated in visually ambiguous glyph pairs such as F/f, O/0, q/9, and L/1. The "
+          "Tkinter GUI demonstrates both trained models on hand-drawn and uploaded images and shows "
+          "predictions, confidence scores, top-five classes, and the preprocessed 28×28 input.")
 para(doc, "Future work should explore deeper hand-designed CNNs, ensembles with the SVM, calibration and "
           "rejection, and sequence-level recognition for full form fields.")
 
 # =====================================================================
-# 9 Declaration of AI Usage
+# 9 Teamwork and Task Distribution
 # =====================================================================
-doc.add_heading("9  Declaration of AI Usage", level=1)
-para(doc, "An AI assistant (ClawsGO Science Agent, running on the ClawsGO Science Harness with the ClawsGO 1.5 "
-          "Lithium model) was used in this project for the following tasks:")
+doc.add_heading("9  Teamwork and Task Distribution", level=1)
+para(doc, "The four-member team organised the project around the roles recommended by the course: data and "
+          "preprocessing, model development, system/GUI development, and experiment/report coordination. "
+          "The table below records the agreed ownership; the verification and presentation deliverables are "
+          "completed before submission and should be confirmed by the named member.")
+add_table(
+    doc,
+    ["Member", "Primary responsibility", "Evidence / deliverables"],
+    [
+        ["Daren", "Project coordination, environment, fixed data split, SVM and CNN reproduction, unified evaluation, figures, GUI testing and integration",
+         "Data split, both model runs, test metrics, 15 figures, three GUI screenshots, updated report integration"],
+        ["Yuewei", "Independent deep-learning review and explanation",
+         "Review CNN architecture, check that no pretrained model is used, verify learning curves, and explain the CNN in the demonstration"],
+        ["Zhiyu", "System and GUI verification",
+         "Independently launch the GUI, repeat draw/upload tests, check usability, and demonstrate the system in the video"],
+        ["Zhaoyang", "Experiment/report coordination and presentation",
+         "Review numerical consistency, polish the report, finalise the PDF, coordinate the 3–5 minute demo video"],
+    ],
+    caption="Table 11. Team roles and deliverables.",
+    col_widths=[0.85, 2.55, 3.15],
+    font_size=8.4,
+)
+para(doc, "All members share responsibility for understanding the fixed split, the two models, the evaluation "
+          "metrics, and the final GUI demonstration. Technical ownership does not remove that shared "
+          "responsibility.")
+
+# =====================================================================
+# 10 Declaration of AI Usage
+# =====================================================================
+doc.add_heading("10  Declaration of AI Usage", level=1)
+para(doc, "The original implementation and first report were prepared with an AI assistant (ClawsGO Science "
+          "Agent, running on the ClawsGO Science Harness with the ClawsGO 1.5 Lithium model). It assisted "
+          "with source-code development, the custom CNN design and experimental protocol, collection of the "
+          "original experiment outputs, and drafting the first report.")
+para(doc, "During the group reproduction documented here, an AI coding assistant (OpenAI Codex) assisted with "
+          "environment setup, independent execution of the data preparation and both training pipelines, "
+          "unified evaluation, recalculation of comparative statistics, figure regeneration, GUI screenshot "
+          "preparation, and consistency checks in the report-generation script.")
 bullets(doc, [
-    "Writing the Python source code for data preparation, model training, evaluation, figure generation and the Tkinter GUI.",
-    "Designing the custom CNN architecture and the experimental protocol.",
-    "Running the experiments on the cloud host and collecting all numbers, tables and figures reported here.",
-    "Drafting this report, including the figures and tables, from the experiment outputs.",
+    "All numerical results in this version come from executing the repository pipeline on the reproduced data split.",
+    "Daren ran the reproduced SVM and CNN, checked the resulting files, exercised the GUI, and reviewed the output figures.",
+    "The team members remain responsible for confirming their individual contributions and understanding the methods, results, and limitations.",
 ])
-para(doc, "All results are produced by executing the code in the repository; the AI assistant did not "
-          "fabricate or modify any experimental result. The authors of the project should review the code "
-          "and report, verify the results by re-running the pipeline, and remain responsible for the final "
-          "submission.")
+para(doc, "The reported metrics were computed from saved predictions and result files; they were not typed "
+          "manually into the numerical tables. The named authors remain responsible for the final submission.")
 
 # =====================================================================
 # Appendix
 # =====================================================================
 doc.add_heading("Appendix A  Repository Structure and How to Reproduce", level=1)
 para(doc, "All code and artifacts are in the project folder. To reproduce the entire pipeline from scratch "
-          "(the EMNIST zip archive must be present at data/raw_download/gzip.zip):")
+          "(download gzip.zip from the official NIST EMNIST page and extract it so the Balanced files are "
+          "under data/raw/gzip/):")
 for cmd in ["python3 src/prepare_data.py            # single stratified split + train-only stats",
-            "python3 src/train_classical.py         # HOG + RBF-SVM (≈ 5 min on 2 CPU cores)",
-            "python3 src/train_cnn.py --epochs 16   # Custom CNN (≈ 33 min on 2 CPU cores)",
+            "python3 src/train_classical.py         # HOG + RBF-SVM (≈ 100 s in this reproduction)",
+            "python3 src/train_cnn.py --epochs 16   # Custom CNN (≈ 17 min in this reproduction)",
             "python3 src/evaluate.py                # test-set metrics (final evaluation)",
             "python3 src/make_figures.py            # figures, CSV tables, markdown summary",
             "python3 src/make_diagrams.py           # architecture / workflow / augmentation diagrams",
+            "python3 src/build_report.py            # rebuild this Word report from saved results",
             "python3 src/gui.py                     # launch the interactive GUI"]:
     p = doc.add_paragraph()
     shade_paragraph(p, "F2F2F2")
