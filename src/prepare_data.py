@@ -1,18 +1,17 @@
-"""Prepare the EMNIST Balanced dataset and create ONE fixed, stratified split.
+"""Prepare the EMNIST Balanced dataset.
 
-Official EMNIST Balanced partitions:
-    train: 112,800 images x 28 x 28, 47 classes (2,400 per class)
-    test :  18,800 images x 28 x 28, 47 classes (400 per class)
+The official dataset contains 112,800 training images
+and 18,800 test images across 47 classes.
 
 This script:
-  1. reads the official IDX gzip files (raw EMNIST requires rotating 90 degrees
-     counter-clockwise to be upright),
-  2. splits the official training partition ONCE into train (70%) and
-     validation (15%) with stratification, while the official test partition
-     (15% of the total) is kept completely untouched,
-  3. stores everything in one compressed .npz file that both models load,
-  4. fits dataset-level preprocessing statistics on the TRAINING subset only
-     (pixel mean/std, pixel-value histogram) and saves them to JSON.
+1. Loads the original EMNIST IDX files.
+2. Transposes the images to correct their orientation.
+3. Splits the official training set into training and
+   validation subsets using stratified sampling.
+4. Preserves the official test set for final evaluation.
+5. Saves the processed dataset and preprocessing statistics.
+
+The same data split is used by both models.
 """
 import gzip
 import json
@@ -68,9 +67,10 @@ def main():
     X_train_full = np.ascontiguousarray(np.swapaxes(X_train_full, 1, 2))
     X_test = np.ascontiguousarray(np.swapaxes(X_test, 1, 2))
 
-    # ONE single split of the official training set: 70% train / 15% validation of total.
-    # 112800 * 0.70/0.85 = 92871 (train), remainder 19929 (val). Use exact fractions:
-    # test fraction of official train = 0.15 / 0.85 = 0.176470588
+   # Split the official training set using stratified sampling.
+   # Training: 92,894 images
+   # Validation: 19,906 images
+   # The official test set (18,800 images) remains unchanged.
     idx = np.arange(len(y_train_full))
     idx_train, idx_val = train_test_split(
         idx, test_size=0.15 / 0.85, random_state=SEED,
