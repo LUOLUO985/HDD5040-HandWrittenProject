@@ -7,8 +7,6 @@ fixed EMNIST Balanced split:
 - **HOG + RBF-SVM** — a classical baseline implemented with scikit-image and scikit-learn.
 - **Tkinter GUI** — draw a character or load an image and see both models' predictions.
 
-The report is generated with `src/build_report.py`.
-
 ## Quick start: run the trained system
 
 The repository includes both trained models and the small preprocessing file required by the GUI.
@@ -131,7 +129,7 @@ python -m pip install -r requirements.txt
 Check the dependencies, including Tkinter:
 
 ```bash
-python -c "import numpy, pandas, matplotlib, seaborn, torch, torchvision, sklearn, skimage, joblib, PIL, docx, tkinter; print('Environment OK')"
+python -c "import numpy, pandas, matplotlib, seaborn, torch, torchvision, sklearn, skimage, joblib, PIL, tkinter; print('Environment OK')"
 ```
 
 ## Reproduce
@@ -145,7 +143,6 @@ python src/train_cnn.py --epochs 16
 python src/evaluate.py
 python src/make_figures.py
 python src/make_diagrams.py
-python src/build_report.py
 ```
 
 The CNN uses only training-set augmentation and selects the best checkpoint by validation accuracy.
@@ -195,7 +192,7 @@ not a calibrated posterior probability.
 ## Repository layout
 
 ```text
-src/                  Data, training, evaluation, figures, report and GUI code
+src/                  Data, training, evaluation, figures and GUI code
 artifacts/            Metrics, metadata, predictions and both final trained weights
 figures/              Report figures and GUI screenshots
 demo_images/          Input images used to demonstrate image upload
