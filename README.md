@@ -152,7 +152,7 @@ The CNN uses only training-set augmentation and selects the best checkpoint by v
 The test partition is not used for fitting, augmentation, hyper-parameter selection, or model
 selection.
 
-The full training run is much faster on a GPU, but the reported reproduction was performed on CPU.
+All reported experiments were performed on CPU. GPU acceleration is not implemented in the current version.
 
 ## Model files
 
