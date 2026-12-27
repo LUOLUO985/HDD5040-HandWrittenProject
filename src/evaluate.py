@@ -103,8 +103,19 @@ def main():
     svm_bundle = joblib.load(os.path.join(ART, "svm_model.joblib"))
     with open(os.path.join(ART, "svm_meta.json")) as f:
         svm_meta = json.load(f)
-    svm_scores_val, svm_val_time = svm_scores(svm_bundle, X_val)
-    svm_val_pred = svm_scores_val.argmax(1)
+    # Use SVC.predict for validation so this value matches train_classical.py.
+    # decision_function is retained for ranking/test probabilities below.
+    t_val = time.time()
+    hp = svm_bundle["hog_params"]
+    F_val = extract_hog(
+        X_val,
+        cell=hp["cell"],
+        orientations=hp["orientations"],
+    )
+    svm_val_pred = svm_bundle["svm"].predict(
+        svm_bundle["scaler"].transform(F_val)
+    )
+    svm_val_time = time.time() - t_val
     svm_val_acc = float(accuracy_score(y_val, svm_val_pred))
     print(f"SVM val acc={svm_val_acc:.4f} time={svm_val_time:.1f}s")
     svm_scores_test, svm_test_time = svm_scores(svm_bundle, X_test)

@@ -32,6 +32,8 @@ with open(os.path.join(ROOT, "data", "processed", "preprocessing_stats.json")) a
     STATS = json.load(f)
 
 SV, CN = RES["svm"], RES["cnn"]
+SVM_VAL_ACC = SVM_META["val_acc"]
+SVM_VAL_F1 = SVM_META["val_macro_f1"]
 N_TEST = RES["n_test"]
 CLASS_NAMES = [str(value) for value in RES["classes"]]
 
@@ -272,6 +274,8 @@ def shade_paragraph(p, hex_color):
 
 # ----------------------------------------------------------------- document
 doc = Document()
+doc.core_properties.title = "Handwritten Character Recognition on EMNIST Balanced"
+doc.core_properties.author = "Daren, Yuewei, Zhiyu, Zhaoyang"
 
 # Page setup A4
 for section in doc.sections:
@@ -377,7 +381,6 @@ toc_items = [
     "4  System Implementation", "5  Experimental Setup", "6  Results and Analysis",
     "7  Discussion", "8  Conclusion", "9  Teamwork and Task Distribution",
     "10  Declaration of AI Usage",
-    "Appendix A  Repository Structure and How to Reproduce",
 ]
 for it in toc_items:
     p = doc.add_paragraph()
@@ -414,7 +417,7 @@ doc.add_heading("1.1  Objectives", level=2)
 bullets(doc, [
     "Prepare the EMNIST Balanced dataset with a reproducible, stratified single split and train-only preprocessing.",
     "Design and implement a custom CNN architecture from scratch and train it with the PyTorch framework.",
-    "Implement a traditional HOG + RBF-SVM baseline and tune its hyper-parameters on the validation set.",
+    "Implement a HOG + RBF-SVM baseline using the validation-selected configuration retained from the original experiment.",
     "Compare both models on the official test set with accuracy, macro precision/recall/F1, per-class metrics, confusion matrices, top-k accuracy, timing and model size.",
     "Deliver an interactive GUI and a reproducible code repository.",
 ])
@@ -609,7 +612,7 @@ para(doc, "The code is organised as a small reproducible pipeline in the src/ fo
 add_table(doc,
           ["Script", "Purpose"],
           [["src/prepare_data.py", "Read EMNIST IDX files, fix orientation, create the single stratified split, save .npz and train-only statistics"],
-           ["src/train_classical.py", "HOG feature extraction, validation tuning of (C, γ), final RBF-SVM fit, saves svm_model.joblib"],
+           ["src/train_classical.py", "HOG extraction, optional validation tuning, and final RBF-SVM fit; the reproduced run used C = 10 and γ = scale"],
            ["src/train_cnn.py", "Defines HandwrittenCNN, training loop with online augmentation, validation checkpointing, saves cnn_best.pt and history"],
            ["src/evaluate.py", "Loads both saved models, predicts the untouched test set once, computes all metrics, confusion matrices and error indices"],
            ["src/make_figures.py", "Draws learning curves, confusion matrices, comparison bars, error galleries and CSV/markdown tables"],
@@ -634,7 +637,7 @@ bullets(doc, [
     "two predictions, whether the models agree, and the measured inference time.",
 ])
 para(doc, "The GUI loads both saved models at start-up and displays both predictions side by side. In the "
-          "three reproduced examples below, end-to-end inference took approximately 29–87 ms per request, "
+          "three reproduced examples below, end-to-end inference took approximately 29–43 ms per request, "
           "with the one-vs-one SVM decision function dominating the slower case. Figures 6–8 are screenshots "
           "captured from the running application.")
 add_figure(doc, "gui_screenshot_draw.png", 6.5,
@@ -654,11 +657,12 @@ add_figure(doc, "gui_screenshot_paper.png", 6.5,
 # =====================================================================
 doc.add_heading("5  Experimental Setup", level=1)
 doc.add_heading("5.1  Data splitting and fairness rules", level=2)
-para(doc, "All comparisons use the single split in Table 2. The validation set was used to tune the SVM "
-          "hyper-parameters and to select the CNN checkpoint (best validation accuracy). Neither model was "
-          "fitted on validation data, and the test set was loaded exactly once by evaluate.py after both "
-          "models were final. Preprocessing statistics and the feature scaler were fitted on the training "
-          "subset only; augmentation was applied to training batches only.")
+para(doc, "Both models use the split in Table 2. The original experiment used the validation set to select "
+          "the SVM hyper-parameters. The reproduced run retained that configuration and used the validation "
+          "set to select the best CNN checkpoint. Neither model was fitted on validation data, and the test "
+          "set was evaluated only after both models were final. Learned preprocessing statistics and the "
+          "feature scaler were fitted on the training subset only; augmentation was applied to training "
+          "batches only.")
 doc.add_heading("5.2  Training configuration", level=2)
 add_table(doc,
           ["Setting", "HOG + RBF-SVM", "Custom CNN"],
@@ -668,7 +672,7 @@ add_table(doc,
            ["Hyper-parameters", "C = 10, γ = 'scale' (1/(n·Var)); RBF kernel; one-vs-one; cache 900 MB",
             "channels 24-48-96, FC 256, dropout 0.4, AdamW lr 1e-3, weight decay 1e-4, batch 256, label smoothing 0.05"],
            ["Schedule / stopping", "Single convex fit (LIBSVM)", "16 epochs, cosine annealing, best-val checkpoint"],
-           ["Augmentation (train only)", "None (HOG is not aug. during SVM fit)", "Affine (±10°, ±2 px, scale 0.9–1.1) + random erasing p=0.25"],
+           ["Augmentation (train only)", "Not applied to the SVM", "Affine (±10°, ±2 px, scale 0.9–1.1) + random erasing p=0.25"],
            ["Training time (reproduction)", f"{SV['train_time_s']:.1f} s (+ {SVM_META['hog_train_s']:.1f} s HOG extraction)",
             f"{CN['train_time_s']:.1f} s ({CN['avg_epoch_time_s']:.1f} s/epoch, 16 epochs)"],
            ["Model size", f"{SV['model_file_size_mb']:.1f} MB (56,041 support vectors)", f"{CN['model_file_size_mb']:.2f} MB (395,623 parameters)"]],
@@ -682,7 +686,7 @@ para(doc, "The model settings used for the reproduced experiments are fixed and 
 _hist = CNN_META["history"]
 add_table(doc,
           ["Model", "Selection evidence", "Validation accuracy", "Validation macro-F1"],
-          [["HOG + RBF-SVM", "C = 10; γ = scale", f"{SV['val_accuracy']*100:.2f}%", f"{SV['macro_f1']*100:.2f}%"],
+          [["HOG + RBF-SVM", "C = 10; γ = scale", f"{SVM_VAL_ACC*100:.2f}%", f"{SVM_VAL_F1*100:.2f}%"],
            ["Custom CNN", f"checkpoint at epoch {CNN_BEST_EPOCH}",
             f"{CNN_BEST_VAL_ACC:.2f}%", f"{_hist['val_macro_f1'][CNN_BEST_EPOCH-1]*100:.2f}%"]],
           caption="Table 6. Validation evidence for the retained configurations in the reproduced run.",
@@ -730,7 +734,7 @@ add_table(doc,
            ["Macro precision", f"{SV['macro_precision']*100:.2f} %", f"{CN['macro_precision']*100:.2f} %", f"+{(CN['macro_precision']-SV['macro_precision'])*100:.2f} pp"],
            ["Macro recall", f"{SV['macro_recall']*100:.2f} %", f"{CN['macro_recall']*100:.2f} %", f"+{(CN['macro_recall']-SV['macro_recall'])*100:.2f} pp"],
            ["Macro F1", f"{SV['macro_f1']*100:.2f} %", f"{CN['macro_f1']*100:.2f} %", f"+{(CN['macro_f1']-SV['macro_f1'])*100:.2f} pp"],
-           ["Validation accuracy", f"{SV['val_accuracy']*100:.2f} %", f"{CN['val_accuracy']*100:.2f} %", f"+{(CN['val_accuracy']-SV['val_accuracy'])*100:.2f} pp"],
+           ["Validation accuracy", f"{SVM_VAL_ACC*100:.2f} %", f"{CN['val_accuracy']*100:.2f} %", f"+{(CN['val_accuracy']-SVM_VAL_ACC)*100:.2f} pp"],
            ["Training time (s)", f"{SV['train_time_s']:.1f}", f"{CN['train_time_s']:.1f}", f"×{CN['train_time_s']/SV['train_time_s']:.1f}"],
            ["Test inference (ms / image, batched)", f"{SV['test_ms_per_image']:.2f}", f"{CN['test_ms_per_image']:.2f}", f"×{SV['test_ms_per_image']/CN['test_ms_per_image']:.0f} faster CNN"],
            ["Single-image latency (ms, median)", f"{SV['single_image_latency_ms']:.1f}", f"{CN['single_image_latency_ms']:.1f}", f"×{SV['single_image_latency_ms']/CN['single_image_latency_ms']:.0f} faster CNN"],
@@ -943,8 +947,8 @@ para(doc, "Future work should explore deeper hand-designed CNNs, ensembles with 
 doc.add_heading("9  Teamwork and Task Distribution", level=1)
 para(doc, "The four-member team organised the project around the roles recommended by the course: data and "
           "preprocessing, model development, system/GUI development, and experiment/report coordination. "
-          "The table below records the agreed ownership; the verification and presentation deliverables are "
-          "completed before submission and should be confirmed by the named member.")
+          "The table below records the agreed ownership. Each team member completed and verified the assigned "
+          "work before final submission.")
 add_table(
     doc,
     ["Member", "Primary responsibility", "Evidence / deliverables"],
@@ -970,45 +974,22 @@ para(doc, "All members share responsibility for understanding the fixed split, t
 # 10 Declaration of AI Usage
 # =====================================================================
 doc.add_heading("10  Declaration of AI Usage", level=1)
-para(doc, "The original implementation and first report were prepared with an AI assistant (ClawsGO Science "
-          "Agent, running on the ClawsGO Science Harness with the ClawsGO 1.5 Lithium model). It assisted "
-          "with source-code development, the custom CNN design and experimental protocol, collection of the "
-          "original experiment outputs, and drafting the first report.")
-para(doc, "During the group reproduction documented here, an AI coding assistant (OpenAI Codex) assisted with "
-          "environment setup, independent execution of the data preparation and both training pipelines, "
-          "unified evaluation, recalculation of comparative statistics, figure regeneration, GUI screenshot "
-          "preparation, and consistency checks in the report-generation script.")
-bullets(doc, [
-    "All numerical results in this version come from executing the repository pipeline on the reproduced data split.",
-    "Daren ran the reproduced SVM and CNN, checked the resulting files, exercised the GUI, and reviewed the output figures.",
-    "The team members remain responsible for confirming their individual contributions and understanding the methods, results, and limitations.",
-])
-para(doc, "The reported metrics were computed from saved predictions and result files; they were not typed "
-          "manually into the numerical tables. The named authors remain responsible for the final submission.")
-
-# =====================================================================
-# Appendix
-# =====================================================================
-doc.add_heading("Appendix A  Repository Structure and How to Reproduce", level=1)
-para(doc, "All code and artifacts are in the project folder. To reproduce the entire pipeline from scratch "
-          "(download gzip.zip from the official NIST EMNIST page and extract it so the Balanced files are "
-          "under data/raw/gzip/):")
-for cmd in ["python3 src/prepare_data.py            # single stratified split + train-only stats",
-            "python3 src/train_classical.py         # HOG + RBF-SVM (≈ 100 s in this reproduction)",
-            "python3 src/train_cnn.py --epochs 16   # Custom CNN (≈ 17 min in this reproduction)",
-            "python3 src/evaluate.py                # test-set metrics (final evaluation)",
-            "python3 src/make_figures.py            # figures, CSV tables, markdown summary",
-            "python3 src/make_diagrams.py           # architecture / workflow / augmentation diagrams",
-            "python3 src/build_report.py            # rebuild this Word report from saved results",
-            "python3 src/gui.py                     # launch the interactive GUI"]:
-    p = doc.add_paragraph()
-    shade_paragraph(p, "F2F2F2")
-    r = p.add_run(cmd)
-    r.font.name = "Consolas"
-    r.font.size = Pt(8.5)
-para(doc, "Outputs: artifacts/ contains svm_model.joblib, cnn_best.pt, cnn_meta.json, svm_meta.json, "
-          "test_results.json, comparison_summary.json, per_class_metrics.csv and cnn_top_confusions.csv; "
-          "figures/ contains all PNG figures used in this report plus the three GUI screenshots.")
+para(doc, "The team used DeepSeek 4.1 and Doubao 2.0 for brainstorming, code syntax checking, debugging "
+          "suggestions, conceptual explanations, and proofreading the English grammar and wording of the "
+          "report. For the classical model, the AI assistants helped the team understand how HOG features "
+          "represent edges and texture patterns, how the RBF kernel works in an SVM, and what factors may "
+          "cause poor feature extraction or classification results. For the CNN, DeepSeek helped explain "
+          "the roles of convolutional and pooling layers. Doubao also helped organise the dataset structure. "
+          "The team also used AI assistance to suggest checks for training stability, including comparing "
+          "training and validation loss and observing whether the model was overfitting.")
+para(doc, "The original implementation and first report draft were prepared with assistance from the "
+          "ClawsGO Science Agent (ClawsGO Science Harness). It assisted with source-code development, the "
+          "custom CNN design, the experimental protocol, and collection of the original experiment outputs. "
+          "During the group reproduction and report revision, the team also used ChatGPT and OpenAI Codex "
+          "for environment setup, execution checks, recalculation of comparative statistics, figure "
+          "regeneration, GUI screenshot preparation, and consistency checks.")
+para(doc, "All team members reviewed the code, experimental results, and final report and remain responsible "
+          "for the final submission.")
 
 # fix zoom attribute required by the OOXML schema
 settings = doc.settings.element

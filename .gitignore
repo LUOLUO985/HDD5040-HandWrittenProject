@@ -5,15 +5,18 @@ __pycache__/
 *.py[cod]
 .DS_Store
 
-# EMNIST data and derived arrays are not stored in Git.
+# EMNIST raw data and the large processed arrays are not stored in Git.
 data/raw/
 data/raw_download/
-data/processed/
+data/processed/*
+!data/processed/preprocessing_stats.json
 
-# Large model weights should be shared separately until the final submission.
+# Keep only the final trained weights; other model files and checkpoints stay local.
 artifacts/*.pt
+!artifacts/cnn_best.pt
 artifacts/*.pth
 artifacts/*.joblib
+!artifacts/svm_model.joblib
 artifacts/*.pkl
 
 

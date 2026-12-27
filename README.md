@@ -9,6 +9,27 @@ fixed EMNIST Balanced split:
 
 The report is generated with `src/build_report.py`.
 
+## Quick start: run the trained system
+
+The repository includes both trained models and the small preprocessing file required by the GUI.
+The large EMNIST arrays are not needed to run the interactive demo.
+
+```bash
+conda create -n hdd5040 --override-channels -c conda-forge python=3.12 pip -y
+conda activate hdd5040
+python -m pip install -r requirements.txt
+python src/gui.py
+```
+
+If Python 3.12 is already available as `python3.12`, a virtual environment also works:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python src/gui.py
+```
+
 ## Team roles
 
 | Member | Responsibility |
@@ -33,7 +54,7 @@ Both models were evaluated on the same untouched official test set.
 | Macro precision | 85.53% | **89.82%** |
 | Macro recall | 85.51% | **89.69%** |
 | Macro F1 | 85.46% | **89.57%** |
-| Validation accuracy | 86.05% | **89.97%** |
+| Validation accuracy | 86.01% | **89.97%** |
 | Training time | **99.9 s** | 1,029.1 s |
 | Batched inference | 6.279 ms/image | **0.240 ms/image** |
 | Single-image latency | 11.1 ms | **0.43 ms** |
@@ -81,6 +102,10 @@ unzip -q data/raw_download/gzip.zip -d data/raw
 data/processed/emnist_balanced_split.npz
 data/processed/preprocessing_stats.json
 ```
+
+The large `.npz` file is needed only for reproducing training and evaluation. The GUI reads the
+small `preprocessing_stats.json` file, which contains the normalization constants and the ordered
+character mapping.
 
 The official 112,800-image training partition is split once, with stratification and seed 42:
 
@@ -131,20 +156,21 @@ The full training run is much faster on a GPU, but the reported reproduction was
 
 ## Model files
 
-The trained weights are intentionally excluded from Git:
+The two final trained weights are included in the repository:
 
 ```text
 artifacts/svm_model.joblib
 artifacts/cnn_best.pt
 ```
 
-They are produced by the two training commands and should be distributed through the group's shared
-drive or included in the final submission ZIP so the GUI runs without retraining. The accompanying
-metadata files (`svm_meta.json`, `cnn_meta.json`) are committed for traceability.
+The accompanying metadata files (`svm_meta.json`, `cnn_meta.json`) record the model configuration and
+training history. Other checkpoints, temporary weights, prediction arrays, and the large processed
+dataset are excluded from Git.
 
 ## GUI
 
-After the processed data and both model files are in place:
+After installing the dependencies, the included `artifacts/` and `data/processed/preprocessing_stats.json`
+are sufficient to run:
 
 ```bash
 python src/gui.py
@@ -170,7 +196,7 @@ not a calibrated posterior probability.
 
 ```text
 src/                  Data, training, evaluation, figures, report and GUI code
-artifacts/            Metrics, metadata, predictions and trained weights (weights ignored by Git)
+artifacts/            Metrics, metadata, predictions and both final trained weights
 figures/              Report figures and GUI screenshots
 demo_images/          Input images used to demonstrate image upload
 report/               Final PDF report (created before submission)
@@ -178,6 +204,6 @@ demo/                 Demo video (created before submission)
 requirements.txt      Reproduced Python dependencies
 ```
 
-The final submission should contain source code, both model weights, `requirements.txt`, README,
-PDF report, and a 3–5 minute demonstration video. Do not include the public EMNIST data, `.venv/`,
-`.git/`, caches, or large prediction-array intermediates.
+For a full experiment reproduction, follow the steps under **Reproduce**. The final submission also
+contains the PDF report and the 3–5 minute demonstration video; do not include the public EMNIST raw
+data, `.venv/`, `.git/`, caches, or large prediction-array intermediates.

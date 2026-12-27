@@ -31,8 +31,7 @@ class CharacterRecognizer:
             self.stats = json.load(f)
         self.mean = self.stats["train_pixel_mean"]
         self.std = self.stats["train_pixel_std"]
-        d = np.load(os.path.join(PROC, "emnist_balanced_split.npz"), allow_pickle=True)
-        self.mapping = d["mapping"].tolist()
+        self.mapping = list(self.stats["classes"])
 
         # CNN
         with open(os.path.join(ART, "cnn_meta.json")) as f:
