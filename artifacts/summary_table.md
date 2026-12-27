@@ -7,7 +7,7 @@
 | Macro recall | 85.51% | 89.69% |
 | Macro F1 | 85.46% | 89.57% |
 | Weighted F1 | 85.46% | 89.57% |
-| Validation accuracy | 86.05% | 89.97% |
+| Validation accuracy | 86.01% | 89.97% |
 | Training time (s) | 99.9 | 1029.1 |
 | Batch inference (ms/image) | 6.279 | 0.240 |
 | Single-image latency (ms) | 11.1 | 0.4 |
