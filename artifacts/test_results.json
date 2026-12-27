@@ -2643,7 +2643,7 @@
         "support": 400
       }
     ],
-    "val_accuracy": 0.8604943233196022,
+    "val_accuracy": 0.8601426705515924,
     "test_infer_time_s": 118.05135893821716,
     "test_ms_per_image": 6.279327603096658,
     "n_support_vectors": 56041,
