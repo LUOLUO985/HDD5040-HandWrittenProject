@@ -204,6 +204,4 @@ demo/                 Demo video (created before submission)
 requirements.txt      Reproduced Python dependencies
 ```
 
-For a full experiment reproduction, follow the steps under **Reproduce**. The final submission also
-contains the PDF report and the 3–5 minute demonstration video; do not include the public EMNIST raw
-data, `.venv/`, `.git/`, caches, or large prediction-array intermediates.
+For a full experiment reproduction, follow the steps under **Reproduce**. The final PDF report is available in the report/ directory, and the demonstration video is available in the demo/ directory. The public EMNIST dataset is excluded from the submission and can be downloaded using the instructions above.
